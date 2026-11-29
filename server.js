@@ -109,28 +109,6 @@ app.use('/repository', requireAuth, (req, res, next) => {
   next();
 }, express.static(REPO_DIR, { dotfiles: 'deny', index: false, fallthrough: false }));
 
-/* ---- Weekly Scheduled Backup ---- */
-cron.schedule('0 0 * * 0', async () => {
-  console.log('Running scheduled weekly backup…');
-  try {
-    await fsp.mkdir(BACKUP_DIR, { recursive: true });
-    const dbBackup = await getDatabaseExport();
-    const target = path.join(BACKUP_DIR, `Weekly_Backup_${new Date().toISOString().split('T')[0]}.zip`);
-    const output = fs.createWriteStream(target);
-    const archive = archiver('zip', { zlib: { level: 6 } });
-    const closed = new Promise((resolve, reject) => { output.on('close', resolve); output.on('error', reject); archive.on('error', reject); });
-    archive.pipe(output);
-    buildBackup(archive, dbBackup);
-    await archive.finalize();
-    await closed;
-    const old = (await fsp.readdir(BACKUP_DIR)).filter((f) => f.startsWith('Weekly_Backup_')).sort().reverse().slice(8);
-    await Promise.all(old.map((f) => fsp.unlink(path.join(BACKUP_DIR, f)).catch(() => {})));
-    console.log('Weekly backup saved to /backups.');
-  } catch (err) {
-    console.error('Automated backup failed:', err);
-  }
-});
-
 /* ---- Errors & Startup ---- */
 app.use((req, res) => {
   if (wantsJson(req)) return res.status(404).json({ success: false, error: 'Not found.' });
