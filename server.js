@@ -11,10 +11,9 @@ const PgSession = require('connect-pg-simple')(session);
 const multer = require('multer');
 const _archiver = require('archiver');
 const archiver = typeof _archiver === 'function' ? _archiver : (_archiver.default || _archiver.create);
-const cron = require('node-cron');
 
 const { pool, ensureSchema } = require('./config/db');
-const { ROOT, REPO_DIR, BACKUP_DIR, getDatabaseExport, buildBackup } = require('./config/helpers');
+const { ROOT, REPO_DIR, getDatabaseExport, buildBackup } = require('./config/helpers');
 const { isAdminish, canFinance, isFinance, wantsJson, requireAuth } = require('./middleware/auth');
 
 const PORT = process.env.PORT || 3000;

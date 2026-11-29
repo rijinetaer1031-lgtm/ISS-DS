@@ -5,7 +5,6 @@ const { pool } = require('./db');
 
 const ROOT = path.join(__dirname, '..');
 const REPO_DIR = path.join(ROOT, 'repository');
-const BACKUP_DIR = path.join(ROOT, 'backups');
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 const safeSegment = (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
@@ -62,7 +61,7 @@ function buildBackup(archive, dbBackup) {
 }
 
 module.exports = {
-  ROOT, REPO_DIR, BACKUP_DIR,
+  ROOT, REPO_DIR,
   str, safeSegment, escapeLike, buildFileName, storedFile, toDoc,
   purgeDocument, getDatabaseExport, buildBackup,
 };
