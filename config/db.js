@@ -7,10 +7,11 @@ const pool = new Pool({
   ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
   max: 10,
   idleTimeoutMillis: 30000,
+  afterConnect(client, done) {
+    client.query("SET TIME ZONE 'Asia/Manila'", (err) => done(err));
+  },
 });
-pool.on('connect', (client) => {
-  client.query("SET TIME ZONE 'Asia/Manila'").catch(() => {});
-});
+
 pool.on('error', (err) => console.error('Idle PostgreSQL client error:', err.message));
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
