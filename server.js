@@ -12,7 +12,7 @@ const multer = require('multer');
 const _archiver = require('archiver');
 const archiver = typeof _archiver === 'function' ? _archiver : (_archiver.default || _archiver.create);
 
-const { pool, ensureSchema } = require('./config/db');
+const { pool, ensureSchema, logActivity } = require('./config/db');
 const { ROOT, REPO_DIR, getDatabaseExport, buildBackup } = require('./config/helpers');
 const { isAdminish, canFinance, isFinance, wantsJson, requireAuth } = require('./middleware/auth');
 
@@ -97,7 +97,7 @@ app.use(require('./routes/auth'));
 app.use(require('./routes/admin'));
 app.use(require('./routes/documents'));
 
-app.use('/repository', requireAuth, (req, res, next) => {
+app.use('/repository', requireAuth, async (req, res, next) => {
   let normalized = '';
   try {
     normalized = path.posix.normalize(decodeURIComponent(req.path));
@@ -105,7 +105,15 @@ app.use('/repository', requireAuth, (req, res, next) => {
     return res.sendStatus(400);
   }
   const folder = normalized.replace(/^\/+/, '').split('/')[0] || '';
-  if (isFinance(folder) && !canFinance(req.session.role)) return res.sendStatus(403);
+  if (isFinance(folder) && !canFinance(req.session.role)) {
+    return next(Object.assign(new Error('Access denied: Fiscal documents are limited to the President, Treasurer and Secretary.'), { status: 403 }));
+  }
+  // Record the download (FR-005, FR-016).
+  const fileName = path.posix.basename(normalized);
+  if (fileName) {
+    const { rows } = await pool.query('SELECT document_id FROM DocumentVersion WHERE standardized_file_name = $1 LIMIT 1', [fileName]);
+    logActivity(req.session.userId, 'Download Document', rows[0] ? rows[0].document_id : null, fileName).catch(() => {});
+  }
   next();
 }, express.static(REPO_DIR, { dotfiles: 'deny', index: false, fallthrough: false }));
 
@@ -118,6 +126,9 @@ app.use((req, res) => {
 app.use((err, req, res, next) => {
   let status = err.status || 500;
   let message = err.message;
+  if (status === 403 && req.session && req.session.userId) {
+    logActivity(req.session.userId, 'Access Denied', null, `${req.method} ${req.originalUrl}`).catch(() => {});
+  }
   if (err instanceof multer.MulterError) {
     status = 400;
     message = err.code === 'LIMIT_FILE_SIZE' ? 'File is too large (max 25 MB).' : err.message;
