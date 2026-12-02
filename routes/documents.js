@@ -277,9 +277,14 @@ router.post('/api/upload', requireAuth, upload.single('file'), async (req, res) 
       let documentId, version = 1;
       if (found.rowCount) {
         if (found.rows[0].is_deleted) throw httpError(409, 'A document with this title is in the Recycle Bin. Restore it or pick another title.');
+        if (role === 'Officer') throw httpError(403, 'Officers cannot upload new versions of existing documents. Contact the Secretary.');
         documentId = found.rows[0].id;
         const v = await c.query('SELECT COALESCE(MAX(version_number),0) AS m FROM DocumentVersion WHERE document_id = $1', [documentId]);
         version = v.rows[0].m + 1;
+        await c.query(
+          `UPDATE Document SET approval_status = 'Not approved', approver = NULL, approval_date = NULL WHERE id = $1`,
+          [documentId]
+        );
       } else {
         const d = await c.query(
           'INSERT INTO Document (title, category, subfolder, doc_type, document_date) VALUES ($1,$2,$3,$4,$5) RETURNING id',
@@ -329,11 +334,13 @@ router.put('/api/documents/:id', requireAuth, notOfficer, async (req, res) => {
 
       const dup = await c.query(
         `SELECT 1 FROM Document
-         WHERE id <> $1 AND title = $2 AND category = $3 AND subfolder = $4 AND COALESCE(doc_type, 'General') = $5`,
-        [req.params.id, title, category, effectiveSub, effectiveDocType]
+         WHERE id <> $1 AND category = $2
+           AND ((subfolder = $3 AND COALESCE(doc_type, 'General') = $4 AND title = $5)
+                OR (COALESCE(doc_type, 'General') = $4 AND title = $5 AND document_date = $6))`,
+        [req.params.id, category, effectiveSub, effectiveDocType, title, date]
       );
       if (dup.rowCount) {
-        throw httpError(409, 'Another document in this folder already has that title.');
+        throw httpError(409, 'Another document already uses that title or standardized filename.');
       }
 
       const versions = await c.query('SELECT id, version_number, standardized_file_name, file_path FROM DocumentVersion WHERE document_id = $1', [req.params.id]);
