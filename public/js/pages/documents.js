@@ -125,8 +125,8 @@
       return emptyHtml;
     }
     return selectionBarHtml(list) + `<div class="doc-list">${list.map((d) => ISS.docs.row(d, role, {
-      edit: true,
-      remove: true,
+      edit: canManage(),
+      remove: canManage(),
       select: selectMode,
       checked: selectMode && selected.has(d.id),
     })).join('')}</div>`;
