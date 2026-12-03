@@ -739,6 +739,124 @@
     if (ok) mutate(() => ISS.api(`/api/documents/soft-delete/${doc.id}`, { method: 'POST' }), 'Moved to the Recycle Bin.');
   }
 
+  /* ---------- version history modal (view & download earlier versions) ---------- */
+  let verModal = null;
+
+  async function openVersionFile(docId, versionNumber, fileName, download = false) {
+    try {
+      const qs = `?version=${encodeURIComponent(versionNumber)}${download ? '&download=1' : ''}`;
+      const data = await ISS.api(`/api/documents/${docId}/preview-link${qs}`);
+      if (!data?.url) throw new Error('Could not generate file link.');
+
+      const resolvedName = data.fileName || fileName || `v${versionNumber}`;
+
+      if (download) {
+        const a = document.createElement('a');
+        a.href = data.url;
+        a.download = resolvedName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        ISS.toast(`Downloading v${versionNumber}…`);
+        return;
+      }
+
+      const baseDoc = byId(docId);
+      if (baseDoc && typeof ISS.docs?.openPreview === 'function') {
+        const versionDoc = {
+          ...baseDoc,
+          standardized_file_name: resolvedName,
+          version_number: data.version ?? versionNumber,
+          file_url: data.url,
+        };
+        await ISS.docs.openPreview(versionDoc);
+        // Ensure the preview modal's Download button also downloads this exact version
+        const pvDl = document.querySelector('#pvDownload');
+        if (pvDl) {
+          pvDl.href = `${data.url}${data.url.includes('?') ? '&' : '?'}download=1`;
+          pvDl.setAttribute('download', resolvedName);
+        }
+        return;
+      }
+
+      window.open(data.url, '_blank', 'noopener');
+    } catch (err) {
+      ISS.toast(err.message, 'err');
+    }
+  }
+
+  async function openVersionsModal(docId) {
+    const doc = byId(docId);
+    if (!verModal) {
+      document.body.insertAdjacentHTML('beforeend', `
+        <dialog class="dlg" id="versionsDlg" aria-label="Document Version History" style="width:min(680px,95vw);max-width:95vw;margin:auto;padding:0;border-radius:18px;overflow:hidden">
+          <div class="dlg-card left" style="width:100%;max-width:100%;padding:0;border-radius:0;background:#fff">
+            <div class="dlg-head" style="margin:0;padding:14px 20px;background:#13172e;color:#fff">
+              <div>
+                <h3 id="verTitle" style="margin:0;font-size:15.5px;color:#fff">Version History</h3>
+                <div id="verMeta" style="font-size:12px;opacity:.8"></div>
+              </div>
+              <button type="button" class="icon-btn" id="verClose" aria-label="Close" style="background:rgba(255,255,255,.15);color:#fff;border:1px solid rgba(255,255,255,.2)"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="verBody" style="padding:18px;max-height:70vh;overflow:auto"></div>
+          </div>
+        </dialog>`);
+      verModal = $('#versionsDlg');
+      $('#verClose').addEventListener('click', () => verModal.close());
+    }
+
+    $('#verTitle').textContent = doc ? `Versions · ${doc.title}` : 'Version History';
+    $('#verMeta').textContent = doc ? `${doc.category} / ${doc.subfolder || 'General'} / ${doc.doc_type || 'General'}` : '';
+    $('#verBody').innerHTML = `<div style="padding:24px;text-align:center;color:#64748b"><i class="fa-solid fa-spinner fa-spin"></i> Loading versions…</div>`;
+    verModal.showModal();
+
+    try {
+      const { versions = [] } = await ISS.api(`/api/documents/${docId}/versions`);
+      if (!versions.length) {
+        $('#verBody').innerHTML = '<div class="empty"><strong>No versions found</strong></div>';
+        return;
+      }
+
+      $('#verBody').innerHTML = `
+        <div style="display:grid;gap:10px">
+          ${versions.map((v, idx) => `
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border:1px solid #e2e8f0;border-radius:12px;background:${idx === 0 ? '#f8f7ff' : '#fff'}">
+              <div>
+                <div style="font-weight:700;color:#0f172a">
+                  v${esc(v.version_number)}
+                  ${idx === 0 ? '<span class="badge badge-indigo" style="margin-left:6px">Latest</span>' : '<span class="badge" style="margin-left:6px">Earlier</span>'}
+                </div>
+                <div style="font-size:12.5px;color:#334155;word-break:break-all">${esc(v.standardized_file_name)}</div>
+                <div style="font-size:11.5px;color:#64748b">
+                  Uploaded ${esc(v.uploaded_at || '')}${v.uploaded_by_name ? ` by ${esc(v.uploaded_by_name)}` : ''}
+                </div>
+              </div>
+              <div style="display:flex;gap:8px">
+                <button type="button" class="btn btn-ghost btn-sm" data-ver-view="${v.version_number}" data-ver-name="${esc(v.standardized_file_name)}">
+                  <i class="fa-regular fa-eye"></i> View
+                </button>
+                <button type="button" class="btn btn-primary btn-sm" data-ver-dl="${v.version_number}" data-ver-name="${esc(v.standardized_file_name)}" style="color:#fff">
+                  <i class="fa-solid fa-download"></i> Download
+                </button>
+              </div>
+            </div>`).join('')}
+        </div>`;
+
+      $('#verBody').querySelectorAll('[data-ver-view]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          openVersionFile(docId, btn.dataset.verView, btn.dataset.verName, false)
+        );
+      });
+      $('#verBody').querySelectorAll('[data-ver-dl]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          openVersionFile(docId, btn.dataset.verDl, btn.dataset.verName, true)
+        );
+      });
+    } catch (err) {
+      $('#verBody').innerHTML = `<div class="empty"><strong>Could not load versions</strong>${esc(err.message)}</div>`;
+    }
+  }
+
   /* ---------- edit dialog ---------- */
   const editDlg = $('#editDlg'), editForm = $('#editForm');
   let editing = null;
@@ -777,6 +895,19 @@
   view.addEventListener('click', (e) => {
     if (e.target.closest('#btnGenReport')) return openReportModal();
     if (e.target.closest('#btnExitSel')) return exitSelectMode();
+    const verBtn = e.target.closest('[data-versions],[data-doc-versions]');
+    if (verBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const id = Number(
+        verBtn.dataset.versions ||
+        verBtn.dataset.docVersions ||
+        verBtn.closest('[data-doc-row]')?.dataset.docRow ||
+        0
+      );
+      if (id) openVersionsModal(id);
+      return;
+    }
     if (selectMode && !e.target.closest('button,a,input,label')) {
       const cardRow = e.target.closest('[data-doc-row]');
       if (cardRow) {

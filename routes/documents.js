@@ -412,29 +412,84 @@ router.post('/api/activity/log-view/:id', requireAuth, async (req, res) => {
   res.json({ success: true });
 });
 
-/* ---- Signed Preview Links ---- */
-const sign = (secret, id, exp, name) =>
-  crypto.createHmac('sha256', secret).update(`${id}.${exp}.${name}`).digest('hex');
+/* ---- Version History, Signed Preview & Download ---- */
+const sign = (secret, id, version, exp, name) =>
+  crypto.createHmac('sha256', secret).update(`${id}.${version}.${exp}.${name}`).digest('hex');
 
-router.get('/api/documents/:id/preview-link', requireAuth, async (req, res) => {
-  const { rows } = await pool.query(`${DOC_SELECT} WHERE d.id = $1 AND d.is_deleted = FALSE${visibility(req.session.role)}`, [req.params.id]);
-  if (!rows[0]) throw httpError(404, 'Document not found.');
-  const name = rows[0].standardized_file_name;
-  const exp = Date.now() + 2 * 60 * 1000;
-  res.json({ url: `/signed/${req.params.id}/${exp}/${sign(req.app.locals.sessionSecret, req.params.id, exp, name)}/${encodeURIComponent(name)}` });
+// 1. List all versions of a document (v1, v2, ...)
+router.get('/api/documents/:id/versions', requireAuth, async (req, res) => {
+  const doc = await pool.query(
+    `SELECT d.id, d.title, d.category, d.subfolder, COALESCE(d.doc_type, 'General') AS doc_type
+     FROM Document d WHERE d.id = $1 AND d.is_deleted = FALSE${visibility(req.session.role)}`,
+    [req.params.id]
+  );
+  if (!doc.rows[0]) throw httpError(404, 'Document not found.');
+
+  const { rows } = await pool.query(
+    `SELECT dv.id, dv.version_number, dv.standardized_file_name,
+            to_char(dv.uploaded_at, 'YYYY-MM-DD HH24:MI') AS uploaded_at,
+            u.full_name AS uploaded_by_name, u.username AS uploaded_by_username
+     FROM DocumentVersion dv
+     LEFT JOIN UserAccount u ON u.id = dv.uploaded_by
+     WHERE dv.document_id = $1
+     ORDER BY dv.version_number DESC`,
+    [req.params.id]
+  );
+
+  res.json({ document: doc.rows[0], versions: rows });
 });
 
-router.get('/signed/:id/:exp/:sig/:name', async (req, res) => {
-  const { id, exp, sig, name } = req.params;
-  if (!/^\d+$/.test(exp) || Number(exp) < Date.now()) return res.sendStatus(403);
-  const good = sign(req.app.locals.sessionSecret, id, exp, name);
+// 2. Generate a signed link for a specific version (defaults to latest if ?version= is omitted)
+router.get('/api/documents/:id/preview-link', requireAuth, async (req, res) => {
+  const requestedVersion = req.query.version ? Number(req.query.version) : null;
+  if (requestedVersion !== null && (!Number.isInteger(requestedVersion) || requestedVersion < 1)) {
+    throw httpError(400, 'Invalid version number.');
+  }
+
+  const { rows } = await pool.query(
+    `SELECT d.id, dv.version_number, dv.standardized_file_name
+     FROM Document d
+     JOIN DocumentVersion dv ON dv.document_id = d.id
+     WHERE d.id = $1 AND d.is_deleted = FALSE${visibility(req.session.role)}
+       ${requestedVersion ? 'AND dv.version_number = $2' : ''}
+     ORDER BY dv.version_number DESC LIMIT 1`,
+    requestedVersion ? [req.params.id, requestedVersion] : [req.params.id]
+  );
+  if (!rows[0]) throw httpError(404, 'Document version not found.');
+
+  const { version_number: ver, standardized_file_name: name } = rows[0];
+  const exp = Date.now() + 2 * 60 * 1000;
+  const sig = sign(req.app.locals.sessionSecret, req.params.id, ver, exp, name);
+  const dlQuery = req.query.download === '1' ? '?download=1' : '';
+
+  res.json({
+    version: ver,
+    fileName: name,
+    url: `/signed/${req.params.id}/${ver}/${exp}/${sig}/${encodeURIComponent(name)}${dlQuery}`,
+  });
+});
+
+// 3. Serve specific version inline (preview) or as attachment (download)
+router.get('/signed/:id/:version/:exp/:sig/:name', async (req, res) => {
+  const { id, version, exp, sig, name } = req.params;
+  if (!/^\d+$/.test(version) || !/^\d+$/.test(exp) || Number(exp) < Date.now()) return res.sendStatus(403);
+
+  const good = sign(req.app.locals.sessionSecret, id, version, exp, name);
   const ok = sig.length === good.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(good));
   if (!ok) return res.sendStatus(403);
-  const { rows } = await pool.query(`${DOC_SELECT} WHERE d.id = $1 AND d.is_deleted = FALSE`, [id]);
+
+  const { rows } = await pool.query(
+    `SELECT dv.standardized_file_name, dv.file_path
+     FROM Document d
+     JOIN DocumentVersion dv ON dv.document_id = d.id
+     WHERE d.id = $1 AND d.is_deleted = FALSE AND dv.version_number = $2`,
+    [id, Number(version)]
+  );
   if (!rows[0] || rows[0].standardized_file_name !== name) return res.sendStatus(404);
 
   const inlineSafe = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.txt', '.csv']);
-  const disposition = inlineSafe.has(path.extname(name).toLowerCase()) ? 'inline' : 'attachment';
+  const forceDownload = req.query.download === '1';
+  const disposition = !forceDownload && inlineSafe.has(path.extname(name).toLowerCase()) ? 'inline' : 'attachment';
   res.setHeader('Content-Disposition', `${disposition}; filename="${encodeURIComponent(name)}"`);
 
   res.sendFile(storedFile(rows[0]), (err) => { if (err && !res.headersSent) res.sendStatus(404); });
