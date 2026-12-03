@@ -65,6 +65,7 @@
         ${statusBadge(doc)}
         ${canApprove ? `<button class="btn btn-mint btn-sm" data-doc-act="approve" data-id="${doc.id}" title="Approve document"><i class="fa-solid fa-check"></i><span>Approve</span></button>` : ''}
         <button class="btn btn-ghost btn-sm" data-doc-act="view" data-id="${doc.id}" title="Preview file"><i class="fa-solid fa-eye"></i><span>View</span></button>
+        <button type="button" class="btn btn-ghost btn-sm" data-versions="${doc.id}" title="View all versions"><i class="fa-solid fa-code-branch"></i><span>Versions</span></button>
         <a class="btn btn-ghost btn-sm" href="${esc(doc.file_url)}" download="${esc(doc.standardized_file_name)}" title="Download file"><i class="fa-solid fa-download"></i><span>Download</span></a>
         ${opts.edit && canModify ? `<button class="icon-btn" data-doc-act="edit" data-id="${doc.id}" title="Edit details" aria-label="Edit ${esc(doc.title)}"><i class="fa-solid fa-pen"></i></button>` : ''}
         ${opts.remove && canModify ? `<button class="icon-btn danger" data-doc-act="remove" data-id="${doc.id}" title="Move to Recycle Bin" aria-label="Delete ${esc(doc.title)}"><i class="fa-solid fa-trash"></i></button>` : ''}
